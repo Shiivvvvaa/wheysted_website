@@ -12,7 +12,6 @@
 <link rel="preload" as="font" type="font/woff2" href="fonts/bodoni-moda.woff2" crossorigin>
 <link rel="preload" as="font" type="font/woff2" href="fonts/hanken-grotesk.woff2" crossorigin>
 <link rel="preload" as="image" href="img/hero-poster.jpg" fetchpriority="high">
-<link rel="preload" as="fetch" href="img/film.mp4" crossorigin>
 <style>
 @font-face{font-family:"Bodoni Moda";src:url(fonts/bodoni-moda.woff2) format("woff2");font-weight:400 900;font-display:swap}
 @font-face{font-family:"Hanken Grotesk";src:url(fonts/hanken-grotesk.woff2) format("woff2");font-weight:100 900;font-display:swap}
@@ -127,6 +126,11 @@ a,button{-webkit-tap-highlight-color:transparent;touch-action:manipulation}
   .fwash{background:linear-gradient(0deg,rgba(243,244,241,.97) 0%,rgba(243,244,241,.92) 66%,rgba(243,244,241,0) 94%)}
   .fintro h1{font-size:clamp(36px,10vw,56px)}
 }
+/* shown only when the visitor scrolls ahead of the download */
+.fload{position:absolute;left:var(--gut);top:calc(var(--navh) + env(safe-area-inset-top) + 24px);margin:0;display:flex;align-items:center;gap:12px;font-size:14px;font-weight:600;letter-spacing:.07em;text-transform:uppercase;color:var(--paper);background:rgba(11,13,16,.6);padding:8px 12px}
+.fload i{display:block;width:72px;height:3px;background:rgba(243,244,241,.3);overflow:hidden}
+.fload b{display:block;height:100%;background:var(--paper);transform-origin:0 50%;transform:scaleX(0);transition:transform 300ms ease}
+@media (max-width:899px){.fload{top:calc(var(--navh) + env(safe-area-inset-top) + 30px)}}
 /* the steps as a list: read by screen readers, shown when the film can't scroll */
 .jlist{list-style:none;margin:0 auto;padding:56px var(--gut) 0;max-width:1600px;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:48px 24px;background:var(--paper)}
 .jlist img{width:100%;height:auto;aspect-ratio:4/5;object-fit:cover;margin-bottom:18px}
@@ -157,6 +161,7 @@ a,button{-webkit-tap-highlight-color:transparent;touch-action:manipulation}
       <div class="fend" hidden><a class="btn btn-paper" href="#shop">Shop the tubs</a><a class="tlink" href="#brands">See the eight brands</a></div>
     </div>
     <ol class="fsteps" aria-hidden="true"></ol>
+    <p class="fload" hidden><span>Loading the film</span><i><b></b></i></p>
   </div>
   <ol class="jlist">
     <li data-fact="This tub: made by its brand abroad"><img src="img/still-2.6.jpg" alt="Black tubs moving along a factory conveyor" width="640" height="360" loading="lazy"><h3>Made at the source</h3><p>Each tub is made by its own brand, in its own country, to its own recipe.</p></li>
@@ -354,8 +359,9 @@ const FILM = $("#journey"), fv = $("#filmVid"), stage = $(".fstage", FILM), post
 const intro = $(".fintro", FILM), wash = $(".fwash", FILM), scrim = $(".fscrim", FILM), hint = $(".hint", FILM);
 const cap = $(".fcap", FILM), capH = $("h2", cap), capP = $(".fp", cap), capF = $(".ffact", cap), fend = $(".fend", cap), shade = $(".fshade", FILM);
 const STEPS = $$(".jlist li", FILM).map(li => ({ title: $("h3", li).textContent, text: $("p", li).textContent, fact: li.dataset.fact || "" }));
-// scroll position (0-1) to film time (s). The middle steps hold on the freshly sealed lid: the seal stays on.
-const KEY = [[0, 0], [0.06, 0.8], [0.2, 5.3], [0.34, 9.3], [0.62, 9.42], [0.8, 13.2], [0.95, 17.2], [1, 17.25]];
+// scroll position (0-1) to film time (s). The film moves on every screen: through the middle steps
+// (shipped, customs, FSSAI, warehouse) the seal slowly shrinks tight onto the lid while the camera pushes in.
+const KEY = [[0, 0], [0.06, 0.8], [0.2, 5.4], [0.34, 7.3], [0.62, 9.42], [0.8, 13.2], [0.95, 17.2], [1, 17.25]];
 const STEP_AT = [0.06, 0.2, 0.34, 0.41, 0.48, 0.55, 0.62, 0.8];
 const tAt = p => { for (let i = 1; i < KEY.length; i++) if (p <= KEY[i][0]) { const [p0, t0] = KEY[i - 1], [p1, t1] = KEY[i]; return lerp(t0, t1, (p - p0) / (p1 - p0)); } return KEY[KEY.length - 1][1]; };
 if (PK.tier > 0 && !PK.reduced) {
@@ -364,6 +370,8 @@ if (PK.tier > 0 && !PK.reduced) {
   stepsEl.innerHTML = STEPS.map(s => `<li>${s.title}</li>`).join("");
   const sLis = $$("li", stepsEl);
   let top = 0, len = 1, active = -2, ready = false, cur = 0, target = 0, lastSet = -1, endOn = false;
+  const fload = $(".fload", FILM), fbar = $("b", fload);
+  let failed = false, lastP = 0, loadOn = false;
   const measure = () => { const r = FILM.getBoundingClientRect(); top = r.top + scrollY; len = Math.max(1, FILM.offsetHeight - innerHeight); paint(); };
   const setStep = k => {
     if (k === active) return; active = k;
@@ -375,7 +383,7 @@ if (PK.tier > 0 && !PK.reduced) {
   function paint() {
     const p = clamp((scrollY - top) / len, 0, 1);
     target = tAt(p);
-    // during the hold the camera keeps creeping in, and the picture dims a little behind the captions
+    // through the middle steps the camera keeps creeping in, and the picture dims a little behind the captions
     const hold = smooth(clamp((p - 0.34) / 0.26, 0, 1)) * (1 - smooth(clamp((p - 0.62) / 0.06, 0, 1)));
     const z = (1 + 0.14 * hold).toFixed(4);
     fv.style.transform = poster.style.transform = `scale(${z})`;
@@ -390,6 +398,7 @@ if (PK.tier > 0 && !PK.reduced) {
     let k = -1; for (let i = 0; i < STEP_AT.length; i++) if (p >= STEP_AT[i]) k = i;
     setStep(Math.max(0, k));
     const e = p > 0.9; if (e !== endOn) { endOn = e; fend.hidden = !e; }
+    showLoad(p);
     loop.wake();
   }
   // ease the film towards the scroll position, one seek at a time
@@ -397,7 +406,10 @@ if (PK.tier > 0 && !PK.reduced) {
     if (!ready) return false;
     cur += (target - cur) * 0.28;
     if (Math.abs(target - cur) < 0.004) cur = target;
-    if (!fv.seeking && Math.abs(cur - lastSet) > 0.02) { fv.currentTime = cur; lastSet = cur; }
+    if (!fv.seeking && Math.abs(cur - lastSet) > 0.02) {
+      if (fv.fastSeek && Math.abs(target - cur) > 0.6) fv.fastSeek(cur); else fv.currentTime = cur;
+      lastSet = cur;
+    }
     return cur !== target || fv.seeking;
   });
   let raf = 0;
@@ -405,15 +417,39 @@ if (PK.tier > 0 && !PK.reduced) {
   let rt = 0; addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(measure, 120); });
   measure();
   $("[data-follow]", FILM).addEventListener("click", e => { e.preventDefault(); scrollTo({ top: top + len * 0.075, behavior: "smooth" }); });
-  // the whole film is fetched first, so every frame can be reached the moment the visitor scrolls
-  fetch("img/film.mp4").then(r => r.blob()).then(b => {
-    fv.src = URL.createObjectURL(b);
+  // the film streams: it plays as soon as its first part arrives, and phones get a lighter copy
+  const buffered = () => { const b = fv.buffered; return b.length ? b.end(b.length - 1) : 0; };
+  function showLoad(p) {
+    lastP = p;
+    // only when the visitor is inside the film and ahead of what has downloaded
+    const behind = !failed && p > 0.055 && p < 0.99 && (!ready || buffered() < Math.min(target, fv.duration || 99) - 0.3);
+    if (behind !== loadOn) { loadOn = behind; fload.hidden = !behind; }
+    if (behind && fv.duration) fbar.style.transform = `scaleX(${clamp(buffered() / fv.duration, 0, 1).toFixed(3)})`;
+  }
+  const small = innerWidth < 900 || /(^|-)(2g|3g)$/.test((navigator.connection || {}).effectiveType || "");
+  const FILE = small ? "img/film-540.mp4" : "img/film.mp4";
+  fv.preload = "auto";
+  fv.addEventListener("progress", () => showLoad(lastP));
+  fv.addEventListener("error", () => { failed = true; showLoad(lastP); });
+  function useSrc(url, isBlob) {
     fv.addEventListener("loadeddata", () => {
-      const go = () => { ready = true; cur = lastSet = -1; fv.currentTime = cur = target; lastSet = target; fv.addEventListener("seeked", () => { poster.style.visibility = "hidden"; loop.wake(); }, { once: true }); };
-      const pr = fv.play(); pr && pr.then ? pr.then(() => { fv.pause(); go(); }).catch(go) : go();
+      // a host that can't serve parts of the file leaves the film unseekable: then fetch it whole once
+      const sk = fv.seekable, canSeek = sk.length && sk.end(sk.length - 1) > 1;
+      if (!canSeek && !isBlob) {
+        fetch(url).then(r => r.blob()).then(b => useSrc(URL.createObjectURL(b), true)).catch(() => { failed = true; showLoad(lastP); });
+        return;
+      }
+      const go = () => {
+        ready = true; fv.currentTime = cur = lastSet = target;
+        fv.addEventListener("seeked", () => { poster.style.visibility = "hidden"; loop.wake(); }, { once: true });
+        showLoad(lastP);
+      };
+      const pr = fv.play(); pr && pr.then ? pr.then(() => { fv.pause(); go(); }).catch(go) : (fv.pause(), go());
     }, { once: true });
-    fv.load();
-  }).catch(err => console.error(err));
+    fv.src = url;
+  }
+  useSrc(FILE, false);
+  fv.addEventListener("seeked", () => showLoad(lastP));
 } else {
   fv.remove();
   $(".hint", FILM).hidden = true;
